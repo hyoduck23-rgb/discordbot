@@ -1,16 +1,48 @@
 
 import os
+import threading
+from http.server import SimpleHTTPRequestHandler
+from socketserver import TCPServer
+
 import discord
 from discord import app_commands
 from dotenv import load_dotenv
 
-# .env 로드
+# ----------------------------
+# Render Web Service용 Keep-Alive HTTP 서버
+# ----------------------------
+def keep_alive():
+    """
+    Render 무료 Web Service는 포트 바인딩을 요구합니다.
+    Discord 봇은 포트를 열 필요가 없지만, 간단한 HTTP 서버를
+    백그라운드로 띄워서 포트 스캔을 통과하도록 합니다.
+    """
+    port = int(os.environ.get("PORT", 8080))
+    handler = SimpleHTTPRequestHandler
+    # 일부 플랫폼에서 재시작 시 포트 바인딩 에러가 날 수 있어 allow_reuse_address 설정
+    TCPServer.allow_reuse_address = True
+    try:
+        with TCPServer(("", port), handler) as httpd:
+            print(f"[keep_alive] HTTP server listening on port {port}")
+            httpd.serve_forever()
+    except Exception as e:
+        # 포트 바인딩 실패해도 봇은 동작 가능하므로 치명적 에러로 취급하지 않음
+        print(f"[keep_alive] Failed to start HTTP server on port {port}: {e}")
+
+# 별도 데몬 스레드로 HTTP 서버 실행
+threading.Thread(target=keep_alive, daemon=True).start()
+
+# ----------------------------
+# .env 로드 및 기본 설정
+# ----------------------------
 load_dotenv()
 
 BOT_TOKEN = os.getenv('BOT_TOKEN')
 SERVER_ID = int(os.getenv('SERVER_ID', '0'))
 
-# --------- 유틸 ---------
+# ----------------------------
+# 안전 응답 유틸
+# ----------------------------
 async def safe_respond(interaction: discord.Interaction, content: str = None, embed: discord.Embed = None, ephemeral: bool = True):
     """상호작용 응답을 안전하게 수행 (defer 후 followup)."""
     try:
@@ -20,7 +52,9 @@ async def safe_respond(interaction: discord.Interaction, content: str = None, em
     except Exception as e:
         print(f"[safe_respond] Failed: {e}")
 
-# --------- 뷰 & 모달 ---------
+# ----------------------------
+# 뷰 & 모달
+# ----------------------------
 class LetterButtonView(discord.ui.View):
     """익명 편지 쓰기 진입 버튼 (영구 뷰)."""
     def __init__(self):
@@ -33,7 +67,7 @@ class LetterButtonView(discord.ui.View):
     )
     async def letter_button_callback(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
-            # 수신자 선택용 에페메랄 뷰를 띄움
+            # 수신자 선택용 에페메랄 뷰
             view = RecipientSelectView()
             embed = discord.Embed(
                 title="💌 수신자 선택",
@@ -44,7 +78,6 @@ class LetterButtonView(discord.ui.View):
         except Exception as e:
             print(f"[letter_button_callback] Error: {e}")
             await safe_respond(interaction, content="😥 수신자 선택 창을 띄우는 중 오류가 발생했어요.")
-
 
 class RecipientSelect(discord.ui.UserSelect):
     """수신자 선택 Select 메뉴."""
@@ -69,7 +102,6 @@ class RecipientSelect(discord.ui.UserSelect):
             print(f"[RecipientSelect.callback] Error: {e}")
             await safe_respond(interaction, content=f"😥 선택 처리 중 오류가 발생했습니다: {e}")
 
-
 class RecipientSelectView(discord.ui.View):
     """에페메랄로 띄우는 수신자 선택 뷰 + 편지 작성 버튼."""
     def __init__(self):
@@ -88,7 +120,6 @@ class RecipientSelectView(discord.ui.View):
         except Exception as e:
             print(f"[RecipientSelectView.open_letter_modal] Error: {e}")
             await safe_respond(interaction, content="😥 모달을 띄우는 중 오류가 발생했어요.")
-
 
 class LetterContentModal(discord.ui.Modal, title="익명 편지 작성"):
     """편지 내용을 입력하는 모달 (TextInput만)."""
@@ -128,7 +159,6 @@ class LetterContentModal(discord.ui.Modal, title="익명 편지 작성"):
             print(f"[LetterContentModal.on_submit] Error: {e}")
             await safe_respond(interaction, content=f"😥 오류가 발생했습니다: {e}")
 
-
 class ReplyButtonView(discord.ui.View):
     """DM에 첨부되는 '답장하기' 버튼 뷰."""
     def __init__(self, original_sender_id: int):
@@ -147,7 +177,6 @@ class ReplyButtonView(discord.ui.View):
         except Exception as e:
             print(f"[reply_button_callback] Error: {e}")
             await safe_respond(interaction, content="😥 모달을 띄우는 중 오류가 발생했어요.")
-
 
 class ReplyModal(discord.ui.Modal, title="답장 작성"):
     """답장 내용을 입력하는 모달 (TextInput만)."""
@@ -185,7 +214,9 @@ class ReplyModal(discord.ui.Modal, title="답장 작성"):
             print(f"[ReplyModal.on_submit] Error: {e}")
             await safe_respond(interaction, content=f"😥 오류가 발생했습니다: {e}")
 
-# --------- 클라이언트 / 커맨드 ---------
+# ----------------------------
+# 클라이언트 / 커맨드
+# ----------------------------
 class MyClient(discord.Client):
     def __init__(self, *, intents: discord.Intents):
         super().__init__(intents=intents)
@@ -210,7 +241,7 @@ class MyClient(discord.Client):
             print(f"[on_ready] Error during sync: {e}")
 
 intents = discord.Intents.default()
-intents.members = True  # UserSelect와 멤버 관련 상호작용을 안정적으로 처리하려면 권장 (포털에서 ON 필요)
+intents.members = True  # UserSelect를 안정적으로 쓰려면 권장 (개발자 포털에서 ON 필요)
 
 client = MyClient(intents=intents)
 tree = app_commands.CommandTree(client)
@@ -247,8 +278,10 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
     print(f"[app_commands error] {error}")
     await safe_respond(interaction, content="😥 명령 실행 중 오류가 발생했습니다.")
 
+# ----------------------------
+# 실행
+# ----------------------------
 if __name__ == "__main__":
     if not BOT_TOKEN or not SERVER_ID:
         print("🚨 오류: .env 파일에 BOT_TOKEN과 SERVER_ID를 설정해주세요. (SERVER_ID는 정수)")
     else:
-        client.run(BOT_TOKEN)
