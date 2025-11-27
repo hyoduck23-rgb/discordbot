@@ -19,17 +19,15 @@ def keep_alive():
     """
     port = int(os.environ.get("PORT", 8080))
     handler = SimpleHTTPRequestHandler
-    # 일부 플랫폼에서 재시작 시 포트 바인딩 에러가 날 수 있어 allow_reuse_address 설정
     TCPServer.allow_reuse_address = True
     try:
         with TCPServer(("", port), handler) as httpd:
             print(f"[keep_alive] HTTP server listening on port {port}")
             httpd.serve_forever()
     except Exception as e:
-        # 포트 바인딩 실패해도 봇은 동작 가능하므로 치명적 에러로 취급하지 않음
         print(f"[keep_alive] Failed to start HTTP server on port {port}: {e}")
 
-# 별도 데몬 스레드로 HTTP 서버 실행
+# 데몬 스레드로 HTTP 서버 실행
 threading.Thread(target=keep_alive, daemon=True).start()
 
 # ----------------------------
@@ -43,7 +41,12 @@ SERVER_ID = int(os.getenv('SERVER_ID', '0'))
 # ----------------------------
 # 안전 응답 유틸
 # ----------------------------
-async def safe_respond(interaction: discord.Interaction, content: str = None, embed: discord.Embed = None, ephemeral: bool = True):
+async def safe_respond(
+    interaction: discord.Interaction,
+    content: str | None = None,
+    embed: discord.Embed | None = None,
+    ephemeral: bool = True
+):
     """상호작용 응답을 안전하게 수행 (defer 후 followup)."""
     try:
         if not interaction.response.is_done():
@@ -67,7 +70,6 @@ class LetterButtonView(discord.ui.View):
     )
     async def letter_button_callback(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
-            # 수신자 선택용 에페메랄 뷰
             view = RecipientSelectView()
             embed = discord.Embed(
                 title="💌 수신자 선택",
@@ -95,7 +97,6 @@ class RecipientSelect(discord.ui.UserSelect):
                 await safe_respond(interaction, content="😥 봇에게는 편지를 보낼 수 없어요.")
                 return
 
-            # 선택 결과를 뷰에 저장
             self.view.selected_user_id = target_user.id
             await safe_respond(interaction, content=f"✅ 수신자 선택 완료: {target_user.mention}\n이제 '편지 작성 ✍️' 버튼을 눌러주세요.")
         except Exception as e:
@@ -115,7 +116,6 @@ class RecipientSelectView(discord.ui.View):
             if not self.selected_user_id:
                 await safe_respond(interaction, content="😥 먼저 수신자를 선택해주세요.")
                 return
-            # 모달은 TextInput만 허용 -> 내용 입력만 모달로 처리
             await interaction.response.send_modal(LetterContentModal(target_user_id=self.selected_user_id))
         except Exception as e:
             print(f"[RecipientSelectView.open_letter_modal] Error: {e}")
@@ -168,11 +168,10 @@ class ReplyButtonView(discord.ui.View):
     @discord.ui.button(
         label="답장하기 📬",
         style=discord.ButtonStyle.secondary,
-        custom_id="persistent_view:reply_button"  # 고정 custom_id
+        custom_id="persistent_view:reply_button"
     )
     async def reply_button_callback(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
-            # 모달로 답장 내용 입력
             await interaction.response.send_modal(ReplyModal(original_sender_id=self.original_sender_id))
         except Exception as e:
             print(f"[reply_button_callback] Error: {e}")
@@ -225,13 +224,11 @@ class MyClient(discord.Client):
     async def on_ready(self):
         try:
             if not self.persistent_views_added:
-                # 영구 뷰 등록 (버튼 custom_id 고정으로 복원 가능)
                 self.add_view(LetterButtonView())
                 self.persistent_views_added = True
 
             print(f'✅ {self.user} (ID: {self.user.id}) 가 성공적으로 로그인했습니다.')
 
-            # 서버 커맨드 동기화
             if SERVER_ID:
                 await tree.sync(guild=discord.Object(id=SERVER_ID))
                 print(f"🔁 Slash commands synced to guild: {SERVER_ID}")
@@ -241,7 +238,7 @@ class MyClient(discord.Client):
             print(f"[on_ready] Error during sync: {e}")
 
 intents = discord.Intents.default()
-intents.members = True  # UserSelect를 안정적으로 쓰려면 권장 (개발자 포털에서 ON 필요)
+intents.members = True  # 개발자 포털에서 Server Members Intent ON 필요
 
 client = MyClient(intents=intents)
 tree = app_commands.CommandTree(client)
@@ -264,11 +261,20 @@ async def setup_letter_box(interaction: discord.Interaction, channel: discord.Te
         sent_message = await channel.send(embed=embed, view=LetterButtonView())
         try:
             await sent_message.pin()
-            await interaction.followup.send(content=f"✅ {channel.mention} 채널에 편지함을 성공적으로 설치하고 고정했습니다.", ephemeral=True)
+            await interaction.followup.send(
+                content=f"✅ {channel.mention} 채널에 편지함을 성공적으로 설치하고 고정했습니다.",
+                ephemeral=True
+            )
         except discord.errors.Forbidden:
-            await interaction.followup.send(content=f"✅ {channel.mention} 채널에 편지함을 설치했습니다. (핀 고정 권한이 없어 고정은 건너뜁니다.)", ephemeral=True)
+            await interaction.followup.send(
+                content=f"✅ {channel.mention} 채널에 편지함을 설치했습니다. (핀 고정 권한이 없어 고정은 건너뜁니다.)",
+                ephemeral=True
+            )
     except discord.errors.Forbidden:
-        await safe_respond(interaction, content=f"😥 {channel.mention} 채널에 메시지를 보내거나 고정할 권한이 없습니다. 봇의 '메시지 관리' 권한을 확인해주세요.")
+        await safe_respond(
+            interaction,
+            content=f"😥 {channel.mention} 채널에 메시지를 보내거나 고정할 권한이 없습니다. 봇의 '메시지 관리' 권한을 확인해주세요."
+        )
     except Exception as e:
         print(f"[setup_letter_box] Error: {e}")
         await safe_respond(interaction, content=f"😥 오류가 발생했습니다: {e}")
@@ -285,3 +291,4 @@ if __name__ == "__main__":
     if not BOT_TOKEN or not SERVER_ID:
         print("🚨 오류: .env 파일에 BOT_TOKEN과 SERVER_ID를 설정해주세요. (SERVER_ID는 정수)")
     else:
+        client.run(BOT_TOKEN)
